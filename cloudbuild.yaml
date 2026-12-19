@@ -4,10 +4,13 @@ steps:
       - build
       - --pull
       - -t
-      - &image ${LOCATION}-docker.pkg.dev/$PROJECT_ID/lore-mirror/lore-mirror:$BUILD_ID
-      - .
+      - &release ${LOCATION}-docker.pkg.dev/$PROJECT_ID/lore-mirror/lore-mirror:${_RELEASE}-$BUILD_ID
+      - -t
+      - &stable ${LOCATION}-docker.pkg.dev/$PROJECT_ID/lore-mirror-runtime/lore-mirror:stable
+      - https://github.com/SaveTheRbtz/lore-kernel-org-archives.git#refs/tags/${_RELEASE}
 images:
-  - *image
+  - *release
+  - *stable
 options:
   logging: CLOUD_LOGGING_ONLY
 timeout: 1200s

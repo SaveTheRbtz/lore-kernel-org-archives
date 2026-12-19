@@ -3,27 +3,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source deploy/config.sh
 
-bucket="gs://$project-build-source"
-build=$(gcloud builds submit . --region="$region" \
-  --service-account="$build_sa" \
-  --gcs-source-staging-dir="$bucket/source" --suppress-logs \
-  --format='value(results.images[0].digest,source.storageSource.object,source.storageSource.generation)')
-read -r digest object generation <<<"$build"
-if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ || $object != source/*.tgz || ! $generation =~ ^[0-9]+$ ]]; then
-  echo "Cloud Build returned an invalid image digest or source archive" >&2
-  exit 1
-fi
-image="$region-docker.pkg.dev/$project/$name/$name@$digest"
+tag=${1:?usage: deploy/release.sh vX.Y.Z}
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a vX.Y.Z tag" >&2; exit 1; }
 
 lock_deployment
-# Preserve the exact source that passed the build before staging expires.
-gcloud storage cp --if-generation-match=0 "$bucket/$object#$generation" "$bucket/releases/${digest#sha256:}.tgz"
-input=infra/image.auto.tfvars
-staged=$(mktemp "$input.XXXXXX")
-trap 'rm -f "$staged"' EXIT
-printf 'image = "%s"\n' "$image" > "$staged"
-chmod --reference="$input" "$staged"
-mv -f "$staged" "$input"
-apply_deployment
-deploy/schedule.sh
-printf 'Deployed %s\n' "$image"
+gcloud builds submit --no-source --region="$region" --service-account="$build_sa" \
+  --config=cloudbuild.yaml --substitutions="_RELEASE=$tag" --suppress-logs
+gcloud builds triggers update pubsub "$name-refresh" --region="$region" \
+  --topic="projects/$project/topics/$name-refresh" --service-account="$build_sa" \
+  --inline-config=cloudbuild.yaml --update-substitutions="_RELEASE=$tag"
+gcloud compute instance-groups managed rolling-action replace "$name" --zone="$region-a" \
+  --max-surge=0 --max-unavailable=1 --replacement-method=recreate
