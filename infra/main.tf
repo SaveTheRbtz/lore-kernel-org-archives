@@ -27,12 +27,14 @@ resource "google_project_service" "api" {
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    "cloudscheduler.googleapis.com",
     "compute.googleapis.com",
     "iam.googleapis.com",
     "iap.googleapis.com",
     "logging.googleapis.com",
     "monitoring.googleapis.com",
     "oslogin.googleapis.com",
+    "pubsub.googleapis.com",
     "secretmanager.googleapis.com",
     "telemetry.googleapis.com",
   ])
@@ -136,7 +138,8 @@ resource "google_storage_bucket" "source" {
       type = "Delete"
     }
     condition {
-      age = 7
+      age            = 7
+      matches_prefix = ["source/"]
     }
   }
   lifecycle {
@@ -214,7 +217,7 @@ resource "google_compute_instance_template" "mirror" {
   machine_type = "e2-medium"
   labels       = { app = "lore-mirror" }
   disk {
-    source_image = "projects/cos-cloud/global/images/cos-stable-121-18867-652-7"
+    source_image = "projects/cos-cloud/global/images/family/cos-stable"
     disk_size_gb = 20
   }
   network_interface {
@@ -237,6 +240,8 @@ resource "google_compute_instance_template" "mirror" {
     "block-project-ssh-keys" = "TRUE"
     "startup-script" = templatefile("${path.module}/startup.sh.tftpl", {
       image             = var.image
+      refresh_package   = "refresh-${split("@sha256:", var.image)[1]}"
+      repository        = google_artifact_registry_repository.images.id
       lists             = var.lists
       project           = local.project
       github_app_secret = local.github_app_secret

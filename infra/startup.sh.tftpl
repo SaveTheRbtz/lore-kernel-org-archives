@@ -1,11 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 
-# COS supplies this credential helper; it gets tokens from the VM identity.
-mkdir -p -m 0700 /run/lore-mirror-docker
-printf '%s\n' '{"credHelpers":{"${split("/", image)[0]}":"gcr"}}' > /run/lore-mirror-docker/config.json
+# Each release has its own immutable rebuilds. Use the release itself until
+# the first successful rebuild, or if the registry lookup is unavailable.
+registry='${split("/", image)[0]}'
+image='${image}'
+if digest=$(docker-credential-gcr get <<<"https://$registry" |
+    jq -er '"Authorization: Bearer \(.Secret)"' |
+    curl -fs --max-time 15 -H @- \
+        'https://artifactregistry.googleapis.com/v1/${repository}/packages/${refresh_package}/versions?orderBy=create_time%20desc&pageSize=1' |
+    jq -er '.versions[0].name // empty | split("/")[-1]') && [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    image="$registry/${project}/lore-mirror/${refresh_package}@$digest"
+else
+    echo "No rebuild available, using the pinned release"
+fi
+echo "Starting lore-mirror with $image"
 
-cat > /etc/systemd/system/lore-mirror.service <<'EOF'
+mkdir -p -m 0700 /run/lore-mirror-docker
+printf '{"credHelpers":{"%s":"gcr"}}\n' "$registry" > /run/lore-mirror-docker/config.json
+
+cat > /etc/systemd/system/lore-mirror.service <<EOF
 [Unit]
 Description=Lore mailing-list mirror
 Requires=docker.service
@@ -21,7 +35,7 @@ ExecStart=/usr/bin/docker --config /run/lore-mirror-docker run \
     --publish=8080:8080 --log-driver=gcplogs \
     --env=GOOGLE_CLOUD_PROJECT=${project} \
     --env=GITHUB_APP_SECRET=${github_app_secret} \
-    ${image} -lists=${lists}
+    $image -lists=${lists}
 ExecStop=/usr/bin/docker stop -t 20 lore-mirror
 ExecStopPost=-/usr/bin/docker rm -f lore-mirror
 Restart=on-failure
@@ -30,3 +44,7 @@ TimeoutStopSec=30s
 EOF
 systemctl daemon-reload
 systemctl restart lore-mirror.service
+
+# The MIG replaces a stopped VM from cos-stable, keeping Secure Boot enabled.
+systemctl is-active --quiet lore-mirror-refresh.timer || \
+    systemd-run --unit=lore-mirror-refresh --on-calendar='Sun *-*-* 07:17:00 UTC' /usr/bin/systemctl poweroff
