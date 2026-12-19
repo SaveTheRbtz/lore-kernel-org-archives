@@ -77,12 +77,13 @@ resource "google_project_iam_member" "telemetry" {
 }
 
 resource "google_artifact_registry_repository" "images" {
+  for_each      = toset(["lore-mirror", "lore-mirror-runtime"])
   location      = local.region
-  repository_id = "lore-mirror"
+  repository_id = each.key
   description   = "Lore mirror images"
   format        = "DOCKER"
   docker_config {
-    immutable_tags = true
+    immutable_tags = each.key == "lore-mirror"
   }
   depends_on = [google_project_service.api]
   lifecycle {
@@ -91,15 +92,17 @@ resource "google_artifact_registry_repository" "images" {
 }
 
 resource "google_artifact_registry_repository_iam_member" "runtime" {
-  location   = google_artifact_registry_repository.images.location
-  repository = google_artifact_registry_repository.images.name
+  for_each   = google_artifact_registry_repository.images
+  location   = each.value.location
+  repository = each.value.name
   role       = "roles/artifactregistry.reader"
   member     = google_service_account.runtime.member
 }
 
 resource "google_artifact_registry_repository_iam_member" "build" {
-  location   = google_artifact_registry_repository.images.location
-  repository = google_artifact_registry_repository.images.name
+  for_each   = google_artifact_registry_repository.images
+  location   = each.value.location
+  repository = each.value.name
   role       = "roles/artifactregistry.writer"
   member     = google_service_account.build.member
 }
@@ -241,7 +244,7 @@ resource "google_compute_instance_template" "mirror" {
     "startup-script" = templatefile("${path.module}/startup.sh.tftpl", {
       image             = var.image
       refresh_package   = "refresh-${split("@sha256:", var.image)[1]}"
-      repository        = google_artifact_registry_repository.images.id
+      repository        = google_artifact_registry_repository.images["lore-mirror"].id
       lists             = var.lists
       project           = local.project
       github_app_secret = local.github_app_secret
