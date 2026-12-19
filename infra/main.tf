@@ -128,34 +128,6 @@ resource "google_secret_manager_secret_iam_member" "runtime" {
   member    = google_service_account.runtime.member
 }
 
-resource "google_storage_bucket" "source" {
-  name                        = "${local.project}-build-source"
-  location                    = upper(local.region)
-  uniform_bucket_level_access = true
-  public_access_prevention    = "enforced"
-  soft_delete_policy {
-    retention_duration_seconds = 0
-  }
-  lifecycle_rule {
-    action {
-      type = "Delete"
-    }
-    condition {
-      age            = 7
-      matches_prefix = ["source/"]
-    }
-  }
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-
-resource "google_storage_bucket_iam_member" "build_source" {
-  bucket = google_storage_bucket.source.name
-  role   = "roles/storage.objectViewer"
-  member = google_service_account.build.member
-}
-
 resource "google_compute_network" "mirror" {
   name                    = "lore-mirror"
   auto_create_subnetworks = false
@@ -242,9 +214,7 @@ resource "google_compute_instance_template" "mirror" {
     "enable-oslogin"         = "TRUE"
     "block-project-ssh-keys" = "TRUE"
     "startup-script" = templatefile("${path.module}/startup.sh.tftpl", {
-      image             = var.image
-      refresh_package   = "refresh-${split("@sha256:", var.image)[1]}"
-      repository        = google_artifact_registry_repository.images["lore-mirror"].id
+      registry          = "${local.region}-docker.pkg.dev"
       lists             = var.lists
       project           = local.project
       github_app_secret = local.github_app_secret

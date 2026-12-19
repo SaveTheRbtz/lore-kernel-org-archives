@@ -1,25 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# Each release has its own immutable rebuilds. Use the release itself until
-# the first successful rebuild, or if the registry lookup is unavailable.
-registry='${split("/", image)[0]}'
-image='${image}'
-if digest=$(docker-credential-gcr get <<<"https://$registry" |
-    jq -er '"Authorization: Bearer \(.Secret)"' |
-    curl -fs --max-time 15 -H @- \
-        'https://artifactregistry.googleapis.com/v1/${repository}/packages/${refresh_package}/versions?orderBy=create_time%20desc&pageSize=1' |
-    jq -er '.versions[0].name // empty | split("/")[-1]') && [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    image="$registry/${project}/lore-mirror/${refresh_package}@$digest"
-else
-    echo "No rebuild available, using the pinned release"
-fi
-echo "Starting lore-mirror with $image"
-
 mkdir -p -m 0700 /run/lore-mirror-docker
-printf '{"credHelpers":{"%s":"gcr"}}\n' "$registry" > /run/lore-mirror-docker/config.json
+printf '%s\n' '{"credHelpers":{"${registry}":"gcr"}}' > /run/lore-mirror-docker/config.json
 
-cat > /etc/systemd/system/lore-mirror.service <<EOF
+cat > /etc/systemd/system/lore-mirror.service <<'EOF'
 [Unit]
 Description=Lore mailing-list mirror
 Requires=docker.service
@@ -29,13 +14,13 @@ StartLimitIntervalSec=0
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f lore-mirror
 ExecStart=/usr/bin/docker --config /run/lore-mirror-docker run \
-    --rm --name=lore-mirror \
+    --pull=always --rm --name=lore-mirror \
     --read-only --cap-drop=ALL --security-opt=no-new-privileges \
     --memory=2g --memory-swap=2g --pids-limit=128 \
     --publish=8080:8080 --log-driver=gcplogs \
     --env=GOOGLE_CLOUD_PROJECT=${project} \
     --env=GITHUB_APP_SECRET=${github_app_secret} \
-    $image -lists=${lists}
+    ${registry}/${project}/lore-mirror-runtime/lore-mirror:stable -lists=${lists}
 ExecStop=/usr/bin/docker stop -t 20 lore-mirror
 ExecStopPost=-/usr/bin/docker rm -f lore-mirror
 Restart=on-failure
