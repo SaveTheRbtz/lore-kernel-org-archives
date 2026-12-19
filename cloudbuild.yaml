@@ -2,6 +2,7 @@ steps:
   - name: gcr.io/cloud-builders/docker
     args:
       - build
+      - --pull
       - -t
       - &image ${LOCATION}-docker.pkg.dev/$PROJECT_ID/lore-mirror/lore-mirror:$BUILD_ID
       - .
