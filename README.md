@@ -10,19 +10,17 @@ The service discovers archives automatically and streams Git packs directly to G
 
 The deployment uses project `kernelorg-mirror` and a size-one managed instance group (MIG), `lore-mirror`, in `us-central1-a`. Its `e2-medium` VM has 4 GiB RAM and a disposable 20 GiB boot disk, costing approximately $29/month before network traffic and other usage.
 
-Terraform in `infra/` is managed by Infrastructure Manager. Cloud Build builds the image and Artifact Registry stores it. The deployment scripts use an authenticated `gcloud` CLI, `flock`, and GNU coreutils.
+To release a tested commit, push a new Git tag and deploy it from the repository root. The scripts require an authenticated `gcloud` CLI and `flock`.
 
 ```sh
-# Build and deploy a new release.
-deploy/release.sh
-
-# Apply configuration changes without rebuilding.
-deploy/apply.sh
+git tag -a v0.1.1 -m v0.1.1
+git push origin v0.1.1
+deploy/release.sh v0.1.1
 ```
 
-Image or configuration changes replace the VM, stopping the old worker before starting its replacement. Terraform waits for the group update to finish. Infrastructure Manager stores Terraform state; a local Terraform installation is unnecessary.
+Cloud Build fetches the tag from GitHub, runs the tests, and publishes an immutable build and a `stable` tag in a separate runtime repository. The release script updates the weekly build and replaces the VM. To roll back, run `deploy/release.sh` with an earlier tag.
 
-`deploy/release.sh` records the image digest in `infra/image.auto.tfvars`. Edit `infra/runtime.auto.tfvars.json` to configure the worker.
+To change the worker configuration, edit `infra/runtime.auto.tfvars.json` and run `deploy/apply.sh`. Infrastructure Manager applies the Terraform in `infra/` and waits for the group update.
 
 | Setting | Meaning |
 | --- | --- |
@@ -33,18 +31,9 @@ Start with one inbox, check the resulting repository and logs, then expand the s
 
 ### Weekly updates
 
-The mirror pauses briefly for maintenance every Sunday. Times are UTC.
+Every Sunday at 06:17 UTC, the `lore-mirror-refresh` Cloud Scheduler job triggers Cloud Build through Pub/Sub. It rebuilds the released Git tag using `cloudbuild.yaml` with fresh Go and distroless images. Failed tests leave `stable` unchanged.
 
-| Time | Action |
-| --- | --- |
-| 06:17 | Cloud Scheduler triggers a rebuild of the deployed source with fresh Go 1.27 and distroless images. Cloud Build runs the tests before publishing. |
-| 07:17 | The VM shuts down. The managed instance group replaces it with the latest stable Container-Optimized OS image and the worker resumes syncing. |
-
-Each boot selects the newest published rebuild of the pinned release. If no rebuild is available or the registry lookup fails, the VM uses the original image. A failed build leaves earlier images available. Application and Go module changes still require `deploy/release.sh`.
-
-`deploy/release.sh` archives the build source in the private `releases/` prefix and updates the Cloud Build trigger. To roll back, restore a previous `infra/image.auto.tfvars` and run `deploy/apply.sh`. Run `deploy/schedule.sh` to resume rebuilds for that release if its source was archived.
-
-For initial setup only, run `deploy/schedule.sh --create` once the first release is archived. It creates the Pub/Sub topic, build trigger, and Scheduler job using the operator's `gcloud` credentials.
+At 07:17 UTC the VM shuts down. The managed instance group replaces it with the current `cos-stable` image. Docker pulls `stable` on startup and syncing resumes after a brief pause.
 
 ## GitHub credentials
 
