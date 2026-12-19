@@ -31,6 +31,21 @@ Image or configuration changes replace the VM, stopping the old worker before st
 
 Start with one inbox, check the resulting repository and logs, then expand the selection.
 
+### Weekly updates
+
+The mirror pauses briefly for maintenance every Sunday. Times are UTC.
+
+| Time | Action |
+| --- | --- |
+| 06:17 | Cloud Scheduler triggers a rebuild of the deployed source with fresh Go 1.27 and distroless images. Cloud Build runs the tests before publishing. |
+| 07:17 | The VM shuts down. The managed instance group replaces it with the latest stable Container-Optimized OS image and the worker resumes syncing. |
+
+Each boot selects the newest published rebuild of the pinned release. If no rebuild is available or the registry lookup fails, the VM uses the original image. A failed build leaves earlier images available. Application and Go module changes still require `deploy/release.sh`.
+
+`deploy/release.sh` archives the build source in the private `releases/` prefix and updates the Cloud Build trigger. To roll back, restore a previous `infra/image.auto.tfvars` and run `deploy/apply.sh`. Run `deploy/schedule.sh` to resume rebuilds for that release if its source was archived.
+
+For initial setup only, run `deploy/schedule.sh --create` once the first release is archived. It creates the Pub/Sub topic, build trigger, and Scheduler job using the operator's `gcloud` credentials.
+
 ## GitHub credentials
 
 Authentication uses the `lore-kernel-org-mirror` GitHub App, installed for all repositories in `lore-kernel-org-archives`. It needs Administration, Contents, and Repository creation write permissions, plus Metadata read permission.
